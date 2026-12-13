@@ -126,10 +126,21 @@ function toLoadFailure(error, model, backend, dtype) {
     return failure;
 }
 
+const downloadProgress = new Map();
 function postModelProgress(data, chunkId) {
     const payload = data && typeof data === 'object'
         ? data
         : { message: String(data || '') };
+    // Throttle before crossing the worker boundary, while still sending
+    // heartbeats during slow downloads to keep the host watchdog alive.
+    if (payload.total > 0 && Number.isFinite(payload.loaded) && !payload.message) {
+        const key = payload.file || '';
+        const percent = Math.round(100 * payload.loaded / payload.total);
+        const now = Date.now();
+        const last = downloadProgress.get(key);
+        if (last && last.percent === percent && now - last.at < 1000 && last.status === payload.status) return;
+        downloadProgress.set(key, { percent, at: now, status: payload.status });
+    }
     self.postMessage({
         status: 'progress',
         file: payload.file,
@@ -562,6 +573,7 @@ function buildPipelineSettingsKey(settings) {
 }
 
 async function loadPipelineForModel(settings, progressCb) {
+    downloadProgress.clear();
     const modelName = resolveModelName(settings.model, settings.multilingual);
     const requestedBackend = settings.backend;
     if (requestedBackend !== 'webgpu' && requestedBackend !== 'wasm') {

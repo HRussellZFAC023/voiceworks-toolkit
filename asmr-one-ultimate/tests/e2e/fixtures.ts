@@ -197,7 +197,7 @@ async function gotoWithFallback(page: Page, pathOrUrl: string, waitMs = 0): Prom
 
 // Fallback dependencies if userscript metadata cannot be parsed.
 const FALLBACK_REQUIRE_URLS = [
-    'https://cdn.jsdelivr.net/npm/vue@3.5.27/dist/vue.global.prod.js',
+    `https://cdn.jsdelivr.net/npm/vue@${JSON.parse(fs.readFileSync(path.join(__dirname, '../../node_modules/vue/package.json'), 'utf8')).version}/dist/vue.global.prod.js`,
     'https://cdn.jsdelivr.net/npm/systemjs@6.15.1/dist/system.min.js',
     'https://cdn.jsdelivr.net/npm/systemjs@6.15.1/dist/extras/named-register.min.js',
     "data:application/javascript,%3B(typeof%20System!%3D'undefined')%26%26(System%3Dnew%20System.constructor())%3B",
@@ -319,7 +319,15 @@ export function loadUserscript(): UserscriptBundle {
         // Remove userscript header (everything before first non-comment code)
         script = script.replace(/^\/\/\s*==UserScript==[\s\S]*?\/\/\s*==\/UserScript==\s*/m, '');
 
-        const effectiveRequires = requires.length > 0 ? requires : FALLBACK_REQUIRE_URLS;
+        // Userscript managers scope @require libraries to the script. Exposing
+        // Vue 3 as window.Vue breaks the host player's Vue 2 plugin installer.
+        const dependencies = requires.length > 0 ? requires : FALLBACK_REQUIRE_URLS;
+        const effectiveRequires = dependencies.filter(url => url !== FALLBACK_REQUIRE_URLS[0]);
+        if (effectiveRequires.length !== dependencies.length) {
+            const vue = loadLocalRequireSource(FALLBACK_REQUIRE_URLS[0]);
+            if (!vue) throw new Error('Missing local Vue runtime');
+            script = `(function () {\n${vue}\n${script}\n})();`;
+        }
         cachedUserscript = {
             code: script,
             requires: effectiveRequires,

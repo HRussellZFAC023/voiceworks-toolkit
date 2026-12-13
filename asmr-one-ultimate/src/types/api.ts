@@ -428,6 +428,8 @@ export interface PlayModeObject {
  * Found in track.availableLyrics[] array.
  */
 export interface AvailableLyric {
+    /** Raw subtitle text cached on the queue item by the host. */
+    content?: string;
     /** File type, e.g., 'text' */
     type: 'text' | string;
     /** Unique hash identifier */
@@ -482,6 +484,8 @@ export interface PlayerTrack {
     size?: number;
     /** Available lyrics/subtitle files for this track */
     availableLyrics?: AvailableLyric[];
+    /** Host queue selection. Negative means no confident match. */
+    selectedLyricIndex?: number;
     /** Cover image URL */
     cover?: string;
 

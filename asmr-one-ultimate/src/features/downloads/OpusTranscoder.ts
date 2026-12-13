@@ -157,6 +157,8 @@ export class AsyncSerialQueue {
 export function buildOpusArguments(inputPath: string, outputPath: string, request: { bitrateKbps: number; tags?: AudioTags }): string[] {
     const args = ['-i', inputPath, '-map', '0:a:0'];
     args.push('-map_metadata', '-1', '-c:a', 'libopus', '-b:a', `${request.bitrateKbps}k`);
+    // The browser WASM encoder can trap on stereo MP3s with default 20 ms frames.
+    args.push('-frame_duration', '10');
     for (const [key, value] of Object.entries(request.tags || {})) {
         args.push('-metadata', `${key}=${Array.isArray(value) ? value.join('; ') : value}`);
     }

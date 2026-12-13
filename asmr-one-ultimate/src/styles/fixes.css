@@ -1451,13 +1451,13 @@ body:not(.body--dark) .asmr-card-translation {
 
   /* Smaller JP font in expanded player */
   .audio-player .learner-jp {
-    font-size: 1.15rem !important;
+    font-size: calc(1.15rem * var(--asmr-subs-primary-scale, 1)) !important;
     min-height: 1.3em !important;
   }
 
   /* Smaller EN font in expanded player */
   .audio-player .learner-en {
-    font-size: 0.75rem !important;
+    font-size: calc(0.75rem * var(--asmr-subs-secondary-scale, 1)) !important;
   }
 
   /* Remove min-width that forces horizontal scroll */

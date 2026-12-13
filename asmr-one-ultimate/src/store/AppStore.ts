@@ -35,9 +35,17 @@ const globalWindow = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : windo
 // Config Store
 // ============================================================================
 
-function defaultSecondarySubtitleLanguage(): string {
-    return /^(?:zh)(?:-|$)/i.test(navigator.language || '') ? 'zh-CN' : 'en';
+function prefersChinese(): boolean {
+    try {
+        for (const key of ['locale', 'lang', 'language', 'i18n-locale']) {
+            const locale = localStorage.getItem(key);
+            if (locale) return /^(?:zh(?:-|$)|cn$)/i.test(locale);
+        }
+    } catch { /* Storage may be unavailable at document-start. */ }
+    return /^zh(?:-|$)/i.test(navigator.language || '');
 }
+
+const chineseDefaults = prefersChinese();
 
 const CONFIG_DEFAULTS: PluginConfig = {
     // Radio Mode
@@ -58,7 +66,7 @@ const CONFIG_DEFAULTS: PluginConfig = {
 
     // Learner Mode
     showJP: true,
-    subtitleLang: defaultSecondarySubtitleLanguage(),
+    subtitleLang: chineseDefaults ? 'zh-CN' : 'en',
     learnerSubtitleMode: 'auto',
     primarySubtitleLang: 'ja',
     karaokeMode: true,
@@ -111,7 +119,7 @@ const CONFIG_DEFAULTS: PluginConfig = {
     transcriptSyncCollection: 'transcripts',
 
     // Translation
-    translateCnToJp: true,
+    translateCnToJp: !chineseDefaults,
     translationApiEndpoint: '',
     translationApiKey: '',
     translationApiModel: 'gpt-4o-mini',

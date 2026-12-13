@@ -1429,6 +1429,19 @@ const credits = [
         <!-- ============================================================ -->
         <span class="text-weight-medium text-center flex q-my-md asmr-settings-header" id="asmr-about-section-header">{{ t('aboutHeader') }}</span>
         <div id="asmr-about-section" class="asmr-settings-section rounded-borders q-list q-list--bordered" role="group" aria-labelledby="asmr-about-section-header">
+            <div class="q-item items-center asmr-settings-item">
+                <div class="q-item__section q-item__section--avatar">
+                    <i class="q-icon material-icons asmr-settings-icon" aria-hidden="true">translate</i>
+                </div>
+                <div class="q-item__section q-item__section--main">
+                    <a class="text-weight-medium text-primary" href="https://yomureader.com/" target="_blank" rel="noopener noreferrer">よむ Yomu Reader</a>
+                    <div class="row q-gutter-x-md">
+                        <a class="text-primary" href="https://yomureader.com/install" target="_blank" rel="noopener noreferrer">{{ t('yomuInstall') }}</a>
+                        <a class="text-primary" href="https://yomureader.com/learn/" target="_blank" rel="noopener noreferrer">{{ t('yomuGuide') }}</a>
+                    </div>
+                </div>
+            </div>
+            <hr class="q-separator q-separator--horizontal asmr-settings-separator">
             <div role="listitem" class="q-py-sm q-item q-item-type row no-wrap asmr-settings-item">
                 <div class="q-item__section column q-item__section--avatar q-item__section--side justify-center">
                     <i class="q-icon notranslate material-icons asmr-settings-icon" aria-hidden="true" role="presentation">menu_book</i>

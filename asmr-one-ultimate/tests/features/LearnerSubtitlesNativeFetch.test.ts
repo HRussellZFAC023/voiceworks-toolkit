@@ -179,6 +179,60 @@ describe('LearnerSubtitles native subtitle discovery', () => {
         await nextTick();
     }
 
+    it.each([true, false])('honors manual selection with previous request pending = %s', async (pending) => {
+        const first = deferred<{ data: string }>();
+        const audio = Object.assign(track('A', 'https://media.example/A.vtt'), { selectedLyricIndex: 0 });
+        audio.availableLyrics!.push(lyric('B', 'https://media.example/B.vtt'));
+        const axiosGet = vi.fn((url: string) => url.endsWith('/A.vtt') ? first.promise
+            : Promise.resolve({ data: '[00:00.00]選択した字幕\n' }));
+        const mounted = mountWithTrack(audio, axiosGet);
+        const finish = () => first.resolve({ data: '[00:00.00]古い字幕\n' });
+        if (!pending) finish();
+        await flushPromises();
+        audio.selectedLyricIndex = 1;
+        mounted.notify();
+        await flushPromises();
+        if (pending) finish();
+        await flushPromises();
+        await renderCurrentTime();
+        expect(mounted.wrapper.get('.learner-jp').text()).toBe('選択した字幕');
+        mounted.wrapper.unmount();
+    });
+
+    it('waits for selected content without substituting a different file or stale store lines', async () => {
+        const audio = Object.assign(track('A', 'https://media.example/A.vtt'), { selectedLyricIndex: 1 });
+        const file = { ...lyric('B', 'https://media.example/B.vtt'), content: '' };
+        audio.availableLyrics!.push(file);
+        const axiosGet = vi.fn(async (url: string) => ({ data: '' }));
+        const mounted = mountWithTrack(audio, axiosGet);
+        Object.assign(mounted.store.state.AudioPlayer, { lrcLines: [{ time: 0, text: '古い字幕' }] });
+        mounted.notify();
+        await flushPromises();
+        await renderCurrentTime();
+        expect(mounted.wrapper.get('.learner-jp').text()).toBe('');
+        expect(axiosGet.mock.calls.map(([url]) => url)).toEqual([file.mediaStreamUrl]);
+        file.content = '[00:00.00]選んだ字幕\n';
+        mounted.notify();
+        await flushPromises();
+        await renderCurrentTime();
+        expect(mounted.wrapper.get('.learner-jp').text()).toBe('選んだ字幕');
+        mounted.wrapper.unmount();
+    });
+
+    it('checks only the playing queue slot when tracks lack src', async () => {
+        const audio = track('A', 'https://media.example/A.vtt');
+        audio.availableLyrics = [];
+        const axiosGet = vi.fn(async (url: string) => ({ data: { result: false } }));
+        const mounted = mountWithTrack(audio, axiosGet);
+        mounted.store.state.AudioPlayer.queue = [audio, { ...audio, hash: 'B', mediaStreamUrl: 'B.mp3' }];
+        mounted.store.state.AudioPlayer.queueIndex = 1;
+        mounted.notify();
+        axiosGet.mockClear();
+        await vi.advanceTimersByTimeAsync(250);
+        expect(axiosGet.mock.calls.map(([url]) => url.split('/').pop())).toEqual(['1']);
+        mounted.wrapper.unmount();
+    });
+
     it('keeps the initial deferred VTT request alive through first render', async () => {
         const response = deferred<{ data: string }>();
         const mounted = mountWithTrack(

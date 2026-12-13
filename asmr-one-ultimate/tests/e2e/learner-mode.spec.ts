@@ -134,9 +134,13 @@ test.describe('Learner Mode Subtitle Display', () => {
       }
       const nextTrack = {
         ...queue[index],
+        selectedLyricIndex: 0,
         availableLyrics: [{
           title: 'e2e-native-subtitle.vtt',
           mediaStreamUrl: url,
+        }, {
+          title: 'alternate.lrc',
+          content: '[00:00.00]手動で選択した字幕\n',
         }],
       };
       const nextQueue = queue.map((track, trackIndex) => trackIndex === index ? nextTrack : track);
@@ -163,6 +167,15 @@ test.describe('Learner Mode Subtitle Display', () => {
 
     await expect.poll(() => subtitleRequests, { timeout: 10000 }).toBe(2);
     await expect(nativeCaption).toBeVisible({ timeout: 10000 });
+
+    await injectedPage.evaluate(() => {
+      const runtime = window as typeof window & {
+        __ASMR_KIKOERU_BRIDGE__: { store: { commit(type: string, payload: unknown): void } };
+      };
+      runtime.__ASMR_KIKOERU_BRIDGE__.store.commit('AudioPlayer/SET_LYRIC_INDEX', { index: 1 });
+    });
+    await expect(injectedPage.locator('.learner-jp').filter({ hasText: '手動で選択した字幕' }).first()).toBeVisible();
+    await expect(nativeCaption).not.toBeVisible();
   });
 
   test('JP subtitle container exists', async ({ injectedPage, isScriptLoaded }) => {

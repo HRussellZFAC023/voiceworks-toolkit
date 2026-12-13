@@ -256,7 +256,10 @@ async function initialize(): Promise<void> {
         // Eagerly warm up remaining ML models — serialized via GpuScheduler load leases.
         // Translation is remote-only.
         const budget = DeviceCapabilities.budget;
-        const warmEmbedding = Config.get('enableVectorSearch') && budget.embeddingEnabled;
+        // Whisper and semantic search serialize model loads. Don't put a
+        // speculative index download ahead of the user's first live caption.
+        const warmEmbedding = Config.get('enableVectorSearch') && budget.embeddingEnabled
+            && !Config.get('enableWhisper');
 
         if (!budget.embeddingEnabled && Config.get('enableVectorSearch')) {
             Logger.log('[Device] Embedding disabled on constrained device — vector search unavailable');

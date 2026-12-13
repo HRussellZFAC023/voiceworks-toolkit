@@ -1469,6 +1469,23 @@ describe('Whisper', () => {
             expect(AppStore.state.whisper.progress).toBe(100);
         });
 
+        it('deduplicates interleaved model progress and respects sub-percent byte counts', () => {
+            const whisper = new Whisper();
+            const runtime = whisper as unknown as {
+                handleWorkerMessage(event: { data: Record<string, unknown> }): void;
+                dispatchProgress: (...args: unknown[]) => void;
+                armModelLoadTimer: () => void;
+            };
+            const dispatch = vi.spyOn(runtime, 'dispatchProgress').mockImplementation(() => {});
+            vi.spyOn(runtime, 'armModelLoadTimer').mockImplementation(() => {});
+            for (const loaded of [5, 5, 20]) {
+                for (const file of ['encoder.onnx', 'decoder.onnx']) {
+                    runtime.handleWorkerMessage({ data: { status: 'progress', file, loaded, total: 1000 } });
+                }
+            }
+            expect(dispatch.mock.calls.map(call => call[1])).toEqual([5.75, 5.75, 6.5, 6.5]);
+        });
+
         it('still releases manual preparation after a start finds no audio source', async () => {
             const whisper = new Whisper();
             const worker = createMockWhisperWorker();
@@ -1585,6 +1602,27 @@ describe('Whisper', () => {
     });
 
     describe('audio decode watchdog', () => {
+        it('preserves anti-phase speech without re-rendering native 16 kHz PCM', async () => {
+            const left = new Float32Array(1600).fill(0.02);
+            const right = left.map(sample => -sample);
+            class NativeDecoder {
+                async decodeAudioData() {
+                    return {
+                        sampleRate: 16000, duration: 0.1, numberOfChannels: 2,
+                        getChannelData: (index: number) => index ? right : left,
+                    };
+                }
+            }
+            vi.stubGlobal('OfflineAudioContext', NativeDecoder);
+            try {
+                const pcm = await (new Whisper() as any).decodeToPcm(new ArrayBuffer(1024));
+                expect(pcm).toHaveLength(left.length);
+                expect(Math.abs(pcm[800])).toBeCloseTo(0.02, 4);
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        });
+
         it('rejects a browser decode that hangs instead of staying at 55% forever', async () => {
             vi.useFakeTimers();
             class HangingOfflineAudioContext {

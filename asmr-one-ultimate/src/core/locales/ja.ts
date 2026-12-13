@@ -413,6 +413,8 @@ export const jaLocale: Record<string, string> = {
 
         // About & Links
         aboutHeader: '概要',
+        yomuInstall: 'よむをインストール',
+        yomuGuide: '日本語学習ガイド',
         readmeDocs: 'ドキュメントとソースコード',
         readmeDocsSub: '機能ガイド、アーキテクチャドキュメント、GitHubソースコード',
         reportIssue: '問題を報告',

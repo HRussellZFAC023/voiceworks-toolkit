@@ -113,7 +113,7 @@ describe('AppStore', () => {
                 const freshModule = await import('../../src/store/AppStore');
 
                 expect(freshModule.AppStore.getConfig('subtitleLang')).toBe('zh-CN');
-                expect(freshModule.AppStore.getConfig('translateCnToJp')).toBe(true);
+                expect(freshModule.AppStore.getConfig('translateCnToJp')).toBe(false);
                 expect(freshModule.AppStore.getConfig('whisperLanguage')).toBe('auto');
                 expect(freshModule.AppStore.getConfig('whisperModel')).toBe('onnx-community/whisper-small_timestamped');
             } finally {

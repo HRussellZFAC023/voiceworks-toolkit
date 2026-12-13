@@ -1,5 +1,7 @@
 # Voiceworks Ultimate
 
+[简体中文安装与字幕指南](README_CN.md) · [日本語](README_JP.md)
+
 A comprehensive browser-based toolkit for Japanese language learning through immersion with native voiceworks. Runs as a [Tampermonkey](https://www.tampermonkey.net/) userscript on [asmr.one](https://asmr.one), enhancing the platform with on-device AI transcription, real-time translation, and dozens of study and quality-of-life features.
 
 ## Features
@@ -7,6 +9,12 @@ A comprehensive browser-based toolkit for Japanese language learning through imm
 ### Language Learning
 
 #### Learner Mode — Dual-Language Subtitles
+To look up Japanese words as you listen, [install Yomu Reader](https://yomureader.com/install) and see its [Japanese study guide](https://yomureader.com/learn/). Both links are also in Settings under About.
+
+Choose a subtitle file in the site's player to switch Learner Mode to that file. If it cannot load, select another file. When Whisper is set to override native subtitles, turn that override off to see the file you chose.
+
+For Chinese translations, set **Learner Subtitle Layout** to **Japanese + Simplified Chinese**. To use your own OpenAI-compatible translator, configure **Custom Translation API** and the model in Settings. The configured provider receives the text you translate.
+
 Real-time synced subtitles purpose-built for immersion-based Japanese study. Japanese text is displayed as the primary line with blurrable English translations underneath — hover or press B to reveal. Automatically loads LRC lyric files when available and integrates with live Whisper transcriptions for unstudied content. The last confirmed live caption remains visible through short listening and catch-up gaps instead of being replaced by status text. Chinese-language subtitles are auto-translated to Japanese via Google Translate so learners always see kana/kanji as the primary line. Playback speed controls and configurable lead-time let you study at your own pace.
 
 #### Live Transcription — On-Device Speech-to-Text

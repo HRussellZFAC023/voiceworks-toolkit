@@ -8,6 +8,29 @@
 import { test, expect, helpers } from './fixtures';
 
 test.describe('Settings Page Injection', () => {
+  test('Chinese locale keeps Chinese text and defaults to Chinese translations', async ({ injectedPage: page }) => {
+    await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+    await helpers.gotoSettings(page);
+    await expect(page.locator('#asmr-about-section')).toContainText('安装 Yomu');
+    await expect(page.locator('[data-asmr-input="subtitleLang"]')).toHaveValue('zh-CN');
+    const toggle = page.locator('[data-asmr-toggle="translateCnToJp"]');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await toggle.click();
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('Yomu links are visible without the proxy banner', async ({ injectedPage: page }) => {
+    await helpers.gotoSettings(page);
+    for (const path of ['/', '/install', '/learn/']) {
+      const link = page.locator(`#asmr-about-section a[href="https://yomureader.com${path}"]`);
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute('target', '_blank');
+      await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect((await link.innerText()).trim()).not.toBe('');
+    }
+  });
+
   test('Radio Settings section is injected', async ({ injectedPage, isScriptLoaded }) => {
     await helpers.gotoSettings(injectedPage);
     await isScriptLoaded();

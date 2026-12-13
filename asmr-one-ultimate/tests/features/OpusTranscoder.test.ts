@@ -17,6 +17,7 @@ describe('buildOpusArguments', () => {
         });
         expect(args).toEqual(expect.arrayContaining([
             '-map_metadata', '-1', '-c:a', 'libopus', '-b:a', '96k',
+            '-frame_duration', '10',
             '-metadata', 'title=Original [翻訳]', '-metadata', 'custom_private=preserved',
         ]));
         expect(args).not.toContain('-c:v');

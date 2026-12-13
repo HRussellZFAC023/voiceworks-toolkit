@@ -700,7 +700,7 @@ export class Whisper {
     private statusEl: HTMLElement | null = null;
     private errorDismissTimer: number | null = null;
 
-    private modelLoadingKey = '';
+    private readonly modelLoadingProgress = new Map<string, number>();
     private autoWarmupStarted = false;
     /**
      * The Settings button promises to download/cache a model, not to pin its
@@ -908,7 +908,7 @@ export class Whisper {
             }
             this.clearModelLoadTimer();
             this.resetWorker('model-change');
-            this.modelLoadingKey = '';
+            this.modelLoadingProgress.clear();
             AppStore.setWhisperState({
                 isTranscribing: this.transcribing,
                 isLoadingModel: false,
@@ -1856,7 +1856,7 @@ export class Whisper {
         this.currentCacheSource = null;
         this.activeRunSettings = null;
         this.finalizeOnIdle = false;
-        this.modelLoadingKey = '';
+        this.modelLoadingProgress.clear();
         this.resetTranslationAheadState();
         this.stopLiveAudioCapture();
         this.pcmBuffer = null;
@@ -2615,6 +2615,14 @@ export class Whisper {
             throw new Error(I18n.t('whisperDecodeInvalidAudio'));
         }
         const renderChannels = Math.min(2, Math.max(1, audioBuffer.numberOfChannels));
+        // decodeAudioData normally returns PCM at the decoding context's rate.
+        // Avoid allocating and rendering another full track in that case.
+        if (audioBuffer.sampleRate === TARGET_SAMPLE_RATE && audioBuffer.numberOfChannels <= 2) {
+            const left = audioBuffer.getChannelData(0);
+            return audioBuffer.numberOfChannels === 1
+                ? left
+                : downmixSpeechPreserving([left, audioBuffer.getChannelData(1)]);
+        }
         const offlineCtx = new OfflineAudioContext(renderChannels, totalSamples, TARGET_SAMPLE_RATE);
         const source = offlineCtx.createBufferSource();
         source.buffer = audioBuffer;
@@ -3308,7 +3316,7 @@ export class Whisper {
             }
         }
         if (this.errorDismissTimer) { clearTimeout(this.errorDismissTimer); this.errorDismissTimer = null; }
-        this.modelLoadingKey = '';
+        this.modelLoadingProgress.clear();
         this.modelReady = false;
         this.workerHasCompletedInference = false;
         this.loadedPlan = null;
@@ -3631,9 +3639,11 @@ export class Whisper {
                 const fileName = message.file?.split('/').pop() || message.file || '';
                 const progress = this.normalizeModelProgress(message);
                 const customMessage = (message as { message?: string }).message;
-                const key = `${fileName}:${progress}`;
-                if (key !== this.modelLoadingKey) {
-                    this.modelLoadingKey = key;
+                const key = customMessage || fileName;
+                // Per-file and aggregate events interleave on every network chunk.
+                // Keep the watchdog alive above, but repaint only changed percentages.
+                if (this.modelLoadingProgress.get(key) !== progress) {
+                    this.modelLoadingProgress.set(key, progress);
                     let displayText: string;
                     if (customMessage) {
                         displayText = customMessage;
@@ -5030,12 +5040,11 @@ export class Whisper {
         const total = typeof message.total === 'number' ? message.total : NaN;
         let progress = typeof message.progress === 'number' ? message.progress : NaN;
 
-        if ((!Number.isFinite(progress) || progress <= 0) && Number.isFinite(loaded) && Number.isFinite(total) && total > 0) {
+        // Byte counts disambiguate fractional percentages below 1% from
+        // normalized values in the range 0..1.
+        if (Number.isFinite(loaded) && Number.isFinite(total) && total > 0) {
             progress = (loaded / total) * 100;
-        }
-
-        // Transformers progress can be either [0..1] or [0..100].
-        if (Number.isFinite(progress) && progress > 0 && progress <= 1) {
+        } else if (Number.isFinite(progress) && progress > 0 && progress <= 1) {
             progress *= 100;
         }
 

@@ -82,7 +82,7 @@ export const zhLocale: Record<string, string> = {
         downloadWhisperModelLoading: '正在下载 Whisper 模型',
         whisperSettings: 'Whisper 设置',
         whisperLanguage: '语音语言',
-        whisperLanguageSub: '自动模式优先日语，并根据作品信息判断中文或英文。仅当作品语言未知时选择“检测语言”。',
+        whisperLanguageSub: '按实际听到的语言选择。日语音频配中文字幕时请选择“日语”。自动模式优先识别日语，原版作品会参考语言标记。',
         whisperLanguageAuto: '自动（日语优先）',
         whisperLanguageJapanese: '日语',
         whisperLanguageChinese: '中文',
@@ -156,7 +156,7 @@ export const zhLocale: Record<string, string> = {
         whisperAntiRepetitionSub: '贪心解码在非语音的 ASMR 音频上会陷入循环。在一段 150 秒的日语 ASMR 片段上实测，这两项让 whisper-small 的字符错误率从 124.1% 降到 26.1%，推理还快了 46%。',
         whisperAntiRepetitionDisabled: '当前取值已关闭防重复。解码器可能再次卡在同一句话上，并丢掉窗口的其余内容。',
         whisperTask: '任务',
-        whisperTaskSub: '转写会保留原本的语言。翻译则要求模型直接输出英文。',
+        whisperTaskSub: '需要中文字幕时，请选择“转写”，再将“学习字幕布局”设为“日语 + 简体中文字幕”。“翻译成英文”只输出英文。',
         whisperTaskTranscribe: '转写',
         whisperTaskTranslate: '翻译成英文',
         whisperAdvancedReset: '将高级设置恢复为默认值',
@@ -413,6 +413,8 @@ export const zhLocale: Record<string, string> = {
 
         // About & Links
         aboutHeader: '关于',
+        yomuInstall: '安装 Yomu',
+        yomuGuide: '日语学习指南',
         readmeDocs: '文档与源代码',
         readmeDocsSub: '完整功能指南、架构文档和 GitHub 源代码',
         reportIssue: '报告问题',
@@ -623,8 +625,8 @@ export const zhLocale: Record<string, string> = {
         // Translation Toggle
         translateMode: '翻译',
         translateModeSub: '翻译标签、标题和界面元素（需要重新加载）',
-        translateCnToJp: '中文 → 日本語',
-        translateCnToJpSub: '无论翻译开关状态，均将中文文本静默替换为日语',
+        translateCnToJp: '把中文替换为日语',
+        translateCnToJpSub: '希望保留中文原文时请关闭此项。开启后，即使关闭翻译，中文也会被替换为日语。',
         translationApiEndpoint: '自定义翻译 API',
         translationApiEndpointSub: '可选的 OpenAI 兼容聊天补全接口。请使用 HTTPS（仅 localhost 可使用 HTTP）；失败时自动回退到 Google 翻译。',
         translationApiModel: '自定义翻译模型',

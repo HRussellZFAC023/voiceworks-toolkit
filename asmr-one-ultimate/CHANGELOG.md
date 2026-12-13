@@ -1,5 +1,18 @@
 # Changelog
 
+## 178 — 2026-12-13
+
+- Chinese site preferences now select Chinese translations and preserve Chinese page text by default. Saved choices still take priority. The Chinese guide covers installation, bilingual subtitles, and troubleshooting.
+- Whisper reuses decoded 16 kHz audio directly and reduces repeated worker notifications during model downloads.
+
+- With Whisper enabled, semantic search loads its model on demand so the first live caption doesn't wait for an unrelated download. Repeated progress notifications for the same file and percentage are suppressed.
+- Added Yomu Reader, installation, and study guide links to Settings in English, Japanese, and Chinese.
+- Restored automatic text sizing on mobile so three-line Japanese captions fit the expanded player.
+- Fixed a browser encoder crash during stereo MP3 to Opus downloads by using 10 ms frames.
+- Learner Mode follows the subtitle file selected in the host player, including files already cached by the site. Switching clears the old caption and prevents a slow response from putting it back.
+- Fixed native subtitle lookup on queues where multiple tracks lack a source URL. The lookup now uses the playing track and skips unrelated queue entries.
+- A failed manual selection no longer silently substitutes another file.
+
 ## 177 — 2026-08-01
 
 - Fixed whole-playlist and Select All size totals in the Download Center. Newly selected works now resolve their real manifests even when Opus conversion is off, instead of leaving the footer at `0 B + size unavailable`.

@@ -88,7 +88,8 @@ const __dirname = path.dirname(__filename);
 const VIA_PROXY = process.env.E2E_PROXY !== '0';
 const E2E_PROXY_URL = (process.env.E2E_PROXY_URL
     || 'https://asmr-api-proxy.henry-robert-christopher-russell.workers.dev').replace(/\/$/, '');
-const TEST_WAV_DATA = createSilentWav(16000, 2);
+// Keep playback active through model startup and the first inference window.
+const TEST_WAV_DATA = createSilentWav(16000, 150);
 
 // Extended timeout for model download + transcription
 const WHISPER_TIMEOUT = 5 * 60 * 1000; // 5 minutes
@@ -488,7 +489,22 @@ test.describe('Feature: Whisper AI Transcription End-to-End', () => {
             consoleLogs,
             waitForWhisperLog,
         }) => {
-            await setupWhisperPage(page);
+            await page.addInitScript(() => {
+                localStorage.setItem('GM_whisperModelPreset', JSON.stringify('tiny'));
+                localStorage.setItem('GM_whisperAutoWarmup', 'false');
+            });
+            await page.route('**/api/tracks/**', route => route.fulfill({ json: [{
+                type: 'audio', title: 'No seek.wav', hash: 'no-seek', duration: 150,
+                size: TEST_WAV_DATA.length, subtitles: [], work_id: 1052162,
+                mediaStreamUrl: 'https://asmr.one/api/media/stream/no-seek.wav',
+                work: { id: 1052162, source_id: TEST_WORK, source_type: 'DLSITE' },
+            }] }));
+            await page.route('**/api/media/stream/no-seek.wav*', route =>
+                route.fulfill({ contentType: 'audio/wav', body: TEST_WAV_DATA }));
+            await helpers.gotoWork(page, TEST_WORK);
+            await page.getByText('No seek.wav', { exact: true }).first().click();
+            await expect.poll(() => page.locator('audio').first().evaluate(a => (a as HTMLAudioElement).currentTime)).toBeGreaterThan(0.5);
+            await page.locator('.audio-player:visible').first().getByTitle('More', { exact: true }).click();
             await page.evaluate(() => {
                 const state = window as any;
                 state.__E2E_SEEK_COUNT__ = 0;
@@ -496,19 +512,18 @@ test.describe('Feature: Whisper AI Transcription End-to-End', () => {
                 document.querySelector('audio')?.addEventListener('seeking', () => {
                     state.__E2E_SEEK_COUNT__ += 1;
                 });
-                state.ASMRUlt?.set?.('whisperModelPreset', 'auto');
                 state.ASMRUlt?.set?.('whisperVadMode', 'off');
                 state.__ASMR_EVENT_BUS__?.on('whisper:update', (payload: { text?: string }) => {
                     if (payload?.text?.trim()) state.__E2E_NONEMPTY_WHISPER_UPDATES__ += 1;
                 });
             });
 
-            expect(await clickWhisperButton(page)).toBe(true);
+            await page.locator('.asmr-whisper-btn:visible').first().click();
             const firstChunk = await waitForWhisperLog(
-                /\[Whisper Worker\] Starting inference on (webgpu|wasm)/,
+                /\[Whisper Worker\] Starting (?:cold-start )?inference on (webgpu|wasm)/,
                 WHISPER_TIMEOUT,
             );
-            expect(firstChunk).toMatch(/Starting inference on (webgpu|wasm)/);
+            expect(firstChunk).toMatch(/Starting (?:cold-start )?inference on (webgpu|wasm)/);
             expect(await page.evaluate(() => (window as any).__E2E_SEEK_COUNT__)).toBe(0);
 
             const terminal = await Promise.race([

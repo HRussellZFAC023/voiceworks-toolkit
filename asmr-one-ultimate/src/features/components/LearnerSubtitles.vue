@@ -688,8 +688,7 @@ function resetLaggedWhisperCaption(clearArrivalSignatures = true): void {
 }
 
 
-function getTrackKey(): string | null {
-    const track = bridge.currentTrack;
+function getTrackKey(track = bridge.currentTrack): string | null {
     const candidates = [
         track?.hash,
         track?.mediaStreamUrl,
@@ -1507,6 +1506,11 @@ async function fetchLrcForCurrentTrack(): Promise<void> {
     return request;
 }
 
+function selectedSubtitle(track: PlayerTrack | null | undefined): AvailableLyric | undefined {
+    const index = track?.selectedLyricIndex;
+    return typeof index === 'number' && index >= 0 ? track?.availableLyrics?.[index] : undefined;
+}
+
 async function _fetchLrcInner(
     track: PlayerTrack,
     trackHash: string,
@@ -1518,14 +1522,24 @@ async function _fetchLrcInner(
     if (signal.aborted || !isCurrentTrackRequest(generation, expectedTrackKey)) return false;
 
     // Priority 1: availableLyrics
-    if (track.availableLyrics?.length) {
+    const selected = selectedSubtitle(track);
+    if (typeof selected?.content === 'string' && selected.content) {
+        const lines = parseSubtitleContent(selected.content);
+        if (lines.length) {
+            currentLyrics = lines;
+            schedulePreTranslation(lines, 100);
+            updateLyrics();
+            return true;
+        }
+    }
+    if (track.availableLyrics?.length && track.selectedLyricIndex !== -1) {
         const trackTitle = (track.title || '').replace(/\.[^.]+$/, '');
         const sorted = [...track.availableLyrics].sort((a: AvailableLyric, b: AvailableLyric) => {
             const aMatch = trackTitle && (a.title || '').replace(/\.[^.]+$/, '') === trackTitle ? 0 : 1;
             const bMatch = trackTitle && (b.title || '').replace(/\.[^.]+$/, '') === trackTitle ? 0 : 1;
             return aMatch - bMatch;
         });
-        for (const lyricFile of sorted) {
+        for (const lyricFile of selected ? [selected] : sorted) {
             const lyricUrl = lyricFile.mediaStreamUrl
                 || lyricFile.media_stream_url
                 || lyricFile.mediaDownloadUrl
@@ -1540,44 +1554,38 @@ async function _fetchLrcInner(
     }
 
     // Priority 2: /api/media/check-lrc
-    if (!fetched && !lrcApiDeniedHashes.has(trackHash)) {
+    if (!fetched && !selected && !lrcApiDeniedHashes.has(trackHash)) {
         const workId = bridge.currentWorkId;
         if (workId) {
             const queue = bridge.queue;
-            const trackIndex = queue.findIndex((t: PlayerTrack) => t.hash === track.hash || t.mediaStreamUrl === track.mediaStreamUrl || t.src === track.src);
-            const candidates = new Set<number>();
-            if (trackIndex >= 0) candidates.add(trackIndex);
-            const fallback = bridge.queueIndex;
-            if (Number.isFinite(fallback) && fallback >= 0) candidates.add(fallback);
-
-            if (candidates.size === 0) {
-                fetched = await fetchLrcByHash(trackHash, generation, expectedTrackKey, signal);
-            } else {
-                for (const idx of candidates) {
-                    try {
-                        const checkRes = await bridge.axios.get<{ result: boolean; hash?: string }>(
-                            `/api/media/check-lrc/${workId}/${idx}`,
-                            { signal, timeout: SUBTITLE_FETCH_TIMEOUT_MS },
-                        );
-                        if (!isCurrentTrackRequest(generation, expectedTrackKey)) return false;
-                        if (!checkRes.data.result || !checkRes.data.hash) continue;
-                        fetched = await fetchLrcByHash(
-                            checkRes.data.hash,
-                            generation,
-                            expectedTrackKey,
-                            signal,
-                        );
-                        if (fetched) break;
-                    } catch (err) {
-                        const status = (err as { response?: { status?: unknown }; status?: unknown })?.response?.status
-                            ?? (err as { status?: unknown })?.status;
-                        if (status === 401 || status === 403) {
-                            lrcApiDeniedHashes.add(trackHash);
-                            Logger.debug('[LearnerMode] Native LRC API unavailable for this host session');
-                            break;
-                        }
-                        Logger.debug('[LearnerMode] Error fetching LRC:', err);
+            const index = bridge.queueIndex;
+            // Prefer the playing slot even when the same track occurs twice.
+            // Missing fields (especially src) must never identify a match.
+            const idx = queue[index] && getTrackKey(queue[index]) === expectedTrackKey
+                ? index : queue.findIndex(item => item && getTrackKey(item) === expectedTrackKey);
+            if (idx >= 0) {
+                try {
+                    const checkRes = await bridge.axios.get<{ result: boolean; hash?: string }>(
+                        `/api/media/check-lrc/${workId}/${idx}`,
+                        { signal, timeout: SUBTITLE_FETCH_TIMEOUT_MS },
+                    );
+                    if (!isCurrentTrackRequest(generation, expectedTrackKey)) return false;
+                    if (!checkRes.data.result || !checkRes.data.hash) return false;
+                    fetched = await fetchLrcByHash(
+                        checkRes.data.hash,
+                        generation,
+                        expectedTrackKey,
+                        signal,
+                    );
+                } catch (err) {
+                    const status = (err as { response?: { status?: unknown }; status?: unknown })?.response?.status
+                        ?? (err as { status?: unknown })?.status;
+                    if (status === 401 || status === 403) {
+                        lrcApiDeniedHashes.add(trackHash);
+                        Logger.debug('[LearnerMode] Native LRC API unavailable for this host session');
+                        return false;
                     }
+                    Logger.debug('[LearnerMode] Error fetching LRC:', err);
                 }
             }
         }
@@ -1719,6 +1727,7 @@ function preTranslateAll(
 
 function discoverNativeLyrics(): void {
     if (currentLyrics.length > 0) return;
+    if (selectedSubtitle(bridge.currentTrack)) return;
     const data = findLyricsSource()
         || bridge.store?.state?.AudioPlayer?.lrcLines
         || getTextTracksAsLyrics();
@@ -1743,7 +1752,7 @@ function updateLyrics() {
     whisperCaptionDelayed.value = false;
 
     // Only try to find lyrics from other sources if we don't already have them
-    if (currentLyrics.length === 0) {
+    if (currentLyrics.length === 0 && !selectedSubtitle(bridge.currentTrack)) {
         const data = findLyricsSource()
             || bridge.store?.state?.AudioPlayer?.lrcLines
             || getTextTracksAsLyrics();
@@ -3537,7 +3546,7 @@ function setupStoreWatchers() {
         const player = state.AudioPlayer;
         if (!player?.queue || typeof player.queueIndex !== 'number') return null;
         const track = player.queue[player.queueIndex];
-        return track?.hash || track?.mediaStreamUrl || null;
+        return track ? getTrackKey(track) : null;
     }, (trackKey: string | null) => {
         enterTrack(trackKey);
         trackTasks.schedule(() => {
@@ -3555,6 +3564,27 @@ function setupStoreWatchers() {
             () => bridge.store?.state?.AudioPlayer?.source === src,
         );
     }, { immediate: true }));
+
+    // The host writes the selection onto the queue item, independently of
+    // availableLyrics. A new selection supersedes even a successful fetch.
+    add(store.watch((state: KikoeruStoreState) => {
+        const player = state.AudioPlayer;
+        const track = player?.queue?.[player.queueIndex];
+        const file = selectedSubtitle(track);
+        return JSON.stringify([track?.selectedLyricIndex, !!file?.content, file?.hash, file?.mediaStreamUrl,
+            file?.media_stream_url, file?.mediaDownloadUrl, file?.media_download_url]);
+    }, () => {
+        resetTrackTasks();
+        bindAudioTimeUpdate();
+        resetLearnerTranslationQueues();
+        resetDedupState({ includeWhisperDisplay: true, bumpTranslationToken: true });
+        currentLyrics = [];
+        lastLrcTrackHash = null;
+        lrcFetchAttemptedHashes.clear();
+        lrcRetryAttempts.clear();
+        clearDisplay();
+        fetchLrcForCurrentTrack().catch(err => Logger.error('[LearnerMode] Subtitle selection failed:', err));
+    }));
 
     // availableLyrics is populated asynchronously by some host builds. A late
     // native subtitle must wake discovery without invalidating an in-flight

@@ -439,6 +439,8 @@ export const enLocale: Record<string, string> = {
 
         // About & Links
         aboutHeader: 'About',
+        yomuInstall: 'Install Yomu',
+        yomuGuide: 'Japanese study guide',
         readmeDocs: 'Documentation & Source',
         readmeDocsSub: 'Full feature guide, architecture docs, and source code on GitHub',
         reportIssue: 'Report an Issue',
