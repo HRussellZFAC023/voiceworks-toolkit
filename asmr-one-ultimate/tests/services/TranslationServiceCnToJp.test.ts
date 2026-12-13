@@ -76,6 +76,7 @@ vi.mock('../../src/core/Utils', () => ({
 }));
 
 import { TranslationService, _testExports } from '../../src/services/TranslationService';
+import { HttpError } from '../../src/infrastructure/HttpClient';
 
 describe('TranslationService CN->JP preference', () => {
     beforeEach(() => {
@@ -436,7 +437,55 @@ describe('TranslationService CN->JP preference', () => {
         expect(mocks.gmRequestMock).toHaveBeenCalledTimes(2);
     });
 
-    it('reserves per-host pacing slots before concurrent requests wait', async () => {
+    it.each(['10', new Date(1_010_000).toUTCString()])('honors Retry-After %s for queued and new Google work', async retryAfter => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000_000);
+        try {
+            const error = Object.assign(new HttpError(429, 'Busy'), { retryAfter });
+            mocks.gmRequestMock.mockRejectedValueOnce(error);
+            const texts = ['おやすみなさいね', '明日は晴れですね', '明日は雨ですね'];
+            const batch = TranslationService.translateBatch(texts, 'en');
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(await batch).toEqual(texts);
+            expect(mocks.gmRequestMock).toHaveBeenCalledTimes(1);
+            expect(TranslationService.canPrefetch(1)).toBe(false);
+            await expect(TranslationService.translate(texts[0], 'en')).rejects.toThrow(/paused/);
+            await vi.advanceTimersByTimeAsync(9000);
+            expect(TranslationService.isRateLimited()).toBe(false);
+            await expect(TranslationService.translate(texts[0], 'en')).resolves.toBe('translated:en');
+            expect(mocks.gmRequestMock).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps cached translations and custom endpoints available during a Google pause', async () => {
+        const text = '明日は雨ですね';
+        await TranslationService.translate(text, 'en');
+        mocks.gmRequestMock.mockRejectedValueOnce(new HttpError(429, 'Busy'));
+        await expect(TranslationService.translate('おやすみなさいね', 'en')).rejects.toThrow();
+        expect(TranslationService.isRateLimited()).toBe(true);
+        await expect(TranslationService.translate(text, 'en')).resolves.toBe('translated:en');
+        mocks.configState.translationApiEndpoint = 'https://example.org/chat/completions';
+        expect(TranslationService.canPrefetch(1)).toBe(true);
+        mocks.gmRequestMock.mockResolvedValueOnce({
+            responseText: JSON.stringify({ choices: [{ message: { content: 'Good night' } }] }),
+            response: undefined,
+        });
+        await expect(TranslationService.translate('おやすみなさいね', 'en')).resolves.toBe('Good night');
+        expect(mocks.gmRequestMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('pauses a throttled custom endpoint without repeatedly calling it for each line', async () => {
+        mocks.configState.translationApiEndpoint = 'https://example.org/chat/completions';
+        mocks.gmRequestMock.mockRejectedValueOnce(new HttpError(429, 'Busy'));
+        await expect(TranslationService.translate('今日は晴れですね', 'en')).resolves.toBe('translated:en');
+        await expect(TranslationService.translate('明日は雨ですね', 'en')).resolves.toBe('translated:en');
+        const custom = mocks.gmRequestMock.mock.calls.filter(([req]) => req.method === 'POST');
+        expect(custom).toHaveLength(1);
+    });
+
+    it('paces concurrent requests across all Google hosts', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000_000);
         _testExports.resetRemoteStateForTests();
@@ -456,12 +505,10 @@ describe('TranslationService CN->JP preference', () => {
                 TranslationService.translate('三番目の文章', 'en'),
                 TranslationService.translate('四番目の文章', 'en'),
             ]);
-            await vi.advanceTimersByTimeAsync(61);
+            await vi.advanceTimersByTimeAsync(750);
             await translations;
 
-            const sameHost = calls.filter(call => call.host === 'translate.googleapis.com');
-            expect(sameHost).toHaveLength(2);
-            expect(sameHost[1].at - sameHost[0].at).toBeGreaterThanOrEqual(60);
+            expect(calls.map(call => call.at)).toEqual([1000000, 1000250, 1000500, 1000750]);
         } finally {
             vi.useRealTimers();
         }

@@ -321,9 +321,12 @@ test.describe('Settings Page Stability', () => {
     await isScriptLoaded();
     await injectedPage.waitForTimeout(1500);
 
-    // Toggle shuffle
-    await helpers.clickToggle(injectedPage, 'shuffle');
-    const stateAfterToggle = await helpers.getToggleState(injectedPage, 'shuffle');
+    const shuffle = injectedPage.locator('[data-asmr-toggle="shuffle"]');
+    await expect(shuffle).toBeVisible();
+    const initial = await shuffle.getAttribute('aria-checked') === 'true';
+    await shuffle.click();
+    await expect(shuffle).toHaveAttribute('aria-checked', String(!initial));
+    await expect.poll(() => helpers.getConfig(injectedPage, 'shuffle')).toBe(!initial);
 
     // Navigate away and back
     await helpers.gotoHome(injectedPage);
@@ -332,11 +335,11 @@ test.describe('Settings Page Stability', () => {
     await injectedPage.waitForTimeout(1500);
 
     // State should persist
-    const stateAfterReentry = await helpers.getToggleState(injectedPage, 'shuffle');
-    expect(stateAfterReentry).toBe(stateAfterToggle);
+    await expect(shuffle).toHaveAttribute('aria-checked', String(!initial));
 
     // Revert
-    await helpers.clickToggle(injectedPage, 'shuffle');
+    await shuffle.click();
+    await expect(shuffle).toHaveAttribute('aria-checked', String(initial));
   });
 });
 

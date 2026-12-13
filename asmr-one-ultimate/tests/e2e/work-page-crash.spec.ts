@@ -12,7 +12,7 @@
 import { test, expect, helpers, TEST_WORKS } from './fixtures';
 
 test.describe('Work Page Stability', () => {
-  test('page stays alive with userscript loaded', async ({ injectedPage, isScriptLoaded, waitForBridge }) => {
+  test('page stays alive with userscript loaded', async ({ injectedPage, isScriptLoaded, waitForBridge, browserName }) => {
     await helpers.gotoWork(injectedPage, TEST_WORKS.STANDARD);
 
     // Verify script is loaded
@@ -27,21 +27,14 @@ test.describe('Work Page Stability', () => {
 
     // Monitor for 10 seconds
     console.log('\nMonitoring page health...');
-    const { alive, errors, samples } = await helpers.monitorHealth(injectedPage, 10);
+    const { alive, errors, growth } = await helpers.monitorWorkMemory(injectedPage, 10, browserName);
 
     if (errors.length) {
       console.log('Errors:', errors);
     }
 
-    // Check memory isn't growing excessively
-    if (samples.length >= 2) {
-      const start = samples[0].heap;
-      const end = samples[samples.length - 1].heap;
-      const growth = end - start;
-      console.log(`Memory growth: ${growth.toFixed(1)}MB`);
-      // Allow up to 50MB growth (reasonable for a complex SPA)
-      expect(growth).toBeLessThan(50);
-    }
+    console.log(`Memory growth: ${growth.toFixed(1)}MB`);
+    expect(growth).toBeLessThan(50);
 
     expect(alive).toBe(true);
     expect(errors).toEqual([]);

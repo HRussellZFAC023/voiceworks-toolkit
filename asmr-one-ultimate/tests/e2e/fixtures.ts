@@ -649,7 +649,7 @@ export const test = base.extend<Fixtures>({
         });
 
         // Mock Google Translate to avoid flaky network + console errors
-        if (!isRealE2E) await context.route('https://translate.googleapis.com/**', async (route) => {
+        if (!isRealE2E) await context.route(/^https:\/\/translate\.(?:googleapis\.com|google\.com|google\.co\.jp)\//, async (route) => {
             const body = JSON.stringify([[['Mock translation', '', null, null, 1]], null, 'en']);
             await route.fulfill({ status: 200, contentType: 'application/json', body });
         });
@@ -773,6 +773,28 @@ export const helpers = {
     },
 
     // Health monitoring
+    async monitorWorkMemory(page: Page, seconds: number, browserName: string) {
+        // Keep the raw samples for diagnostics. Measure retained memory at both
+        // endpoints so collection timing doesn't count temporary decode buffers as leaks.
+        const session = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+        const retainedMB = async () => {
+          if (!session) return null;
+          await session.send('HeapProfiler.collectGarbage');
+          const { usedSize, backingStorageSize } = await session.send('Runtime.getHeapUsage');
+          return (usedSize + backingStorageSize) / 1024 / 1024;
+        };
+        try {
+          const start = await retainedMB();
+          const result = await helpers.monitorHealth(page, seconds);
+          const end = await retainedMB();
+          const { samples } = result;
+          const growth = (end ?? samples[samples.length - 1]?.heap) - (start ?? samples[0]?.heap);
+          return { ...result, growth };
+        } finally {
+          await session?.detach();
+        }
+    },
+
     async monitorHealth(page: Page, seconds: number) {
         const errors: string[] = [];
         const samples: Array<{ heap: number; dom: number }> = [];

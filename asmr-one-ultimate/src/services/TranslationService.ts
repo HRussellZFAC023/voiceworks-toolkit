@@ -57,10 +57,10 @@ const NOOP_CACHE_TTL_MS = 60_000;
 const TRANSLATION_CACHE_SCHEMA_VERSION = 'v5';
 const PREFETCH_MAX_LINES = 1000;
 
-const REMOTE_CONCURRENCY = 8;
+const REMOTE_CONCURRENCY = 2;
 const CUSTOM_REMOTE_CONCURRENCY = 2;
-const REMOTE_MIN_INTERVAL_MS = 60;
-const REMOTE_RATE_LIMIT_PAUSE_MS = 15_000;
+const REMOTE_MIN_INTERVAL_MS = 250;
+const REMOTE_RATE_LIMIT_PAUSE_MS = 60_000;
 
 const GOOGLE_TRANSLATE_HOSTS = [
     'translate.googleapis.com',
@@ -498,8 +498,35 @@ class TranslationCancelledError extends Error {
 
 const googleRemotePool: RemotePool = { active: 0, limit: REMOTE_CONCURRENCY, waiters: [] };
 const customRemotePool: RemotePool = { active: 0, limit: CUSTOM_REMOTE_CONCURRENCY, waiters: [] };
-const remoteLastTimeByHost = new Map<string, number>();
-const remotePausedUntilByHost = new Map<string, number>();
+let nextGoogleRequestAt = 0;
+const customPausedUntil = new Map<string, number>();
+
+class TranslationPausedError extends Error {}
+
+function retryDeadline(error: HttpError): number {
+    const now = Date.now();
+    const value = error.retryAfter?.trim() || '';
+    const until = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+    return Number.isFinite(until) && until > now ? until : now + REMOTE_RATE_LIMIT_PAUSE_MS;
+}
+
+function googlePausedUntil(): number {
+    return SharedCache.get<number>(CacheKeys.translationRateLimit()) || 0;
+}
+
+// Recheck after every wait, including timeout retries. Background tabs can
+// wake several timers together, and a 429 may arrive while a job is waiting.
+async function paceGoogleRequest(): Promise<void> {
+    while (true) {
+        const now = Date.now();
+        if (googlePausedUntil() > now) throw new TranslationPausedError('Google translation paused');
+        if (now >= nextGoogleRequestAt) {
+            nextGoogleRequestAt = now + REMOTE_MIN_INTERVAL_MS;
+            return;
+        }
+        await new Promise(resolve => setTimeout(resolve, nextGoogleRequestAt - now));
+    }
+}
 
 const translateInFlight = new Map<string, Promise<string>>();
 let remoteWaiterSequence = 0;
@@ -510,8 +537,8 @@ function resetRemoteStateForTests(): void {
     googleRemotePool.waiters = [];
     customRemotePool.active = 0;
     customRemotePool.waiters = [];
-    remoteLastTimeByHost.clear();
-    remotePausedUntilByHost.clear();
+    nextGoogleRequestAt = 0;
+    customPausedUntil.clear();
     translateInFlight.clear();
     remoteWaiterSequence = 0;
 }
@@ -553,32 +580,19 @@ function cancelRemoteWaiters(pool: RemotePool, cancellableKey?: string): number 
 }
 
 async function translateGoogleSingle(text: string, targetLang: string, options?: TranslationTaskOptions): Promise<string> {
+    if (googlePausedUntil() > Date.now()) throw new TranslationPausedError('Google translation paused');
     await acquireRemoteSlot(googleRemotePool, options);
-
-    let host = nextTranslateHost();
-    const now = Date.now();
-    for (let i = 0; i < GOOGLE_TRANSLATE_HOSTS.length; i++) {
-        const pausedUntil = remotePausedUntilByHost.get(host) || 0;
-        if (now >= pausedUntil) break;
-        host = nextTranslateHost();
-    }
-
-    // Reserve the host's slot synchronously before awaiting. Concurrent calls
-    // then see the future reservation and cannot wake together in a burst.
-    const previousSlot = remoteLastTimeByHost.get(host) || 0;
-    const reservedSlot = Math.max(now, previousSlot + REMOTE_MIN_INTERVAL_MS);
-    remoteLastTimeByHost.set(host, reservedSlot);
-    if (reservedSlot > now) {
-        await new Promise(r => setTimeout(r, reservedSlot - now));
-    }
-
     try {
         const sourceLang = sourceContext(options?.sourceLanguageHint);
         const wireTarget = remoteTargetCode(targetLang);
         const res = await retryWithBackoff(
-            () => gmRequest({
-                url: `https://${host}/translate_a/single?client=gtx&sl=${sourceLang}&tl=${wireTarget}&dt=t&q=${encodeURIComponent(text)}`,
-            }),
+            async () => {
+                await paceGoogleRequest();
+                const host = nextTranslateHost();
+                return gmRequest({
+                    url: `https://${host}/translate_a/single?client=gtx&sl=${sourceLang}&tl=${wireTarget}&dt=t&q=${encodeURIComponent(text)}`,
+                });
+            },
             {
                 attempts: 2,
                 backoffMs: 150,
@@ -590,16 +604,9 @@ async function translateGoogleSingle(text: string, targetLang: string, options?:
         return parsed?.[0]?.map((x: unknown[]) => x?.[0] || '').join('') || text;
     } catch (e) {
         if (e instanceof HttpError && e.status === 429) {
-            remotePausedUntilByHost.set(host, Date.now() + REMOTE_RATE_LIMIT_PAUSE_MS);
-            const blockedCount = [...remotePausedUntilByHost.values()].filter(t => Date.now() < t).length;
-            if (blockedCount >= Math.ceil(GOOGLE_TRANSLATE_HOSTS.length / 2)) {
-                SharedCache.set(
-                    CacheKeys.translationRateLimit(),
-                    Date.now() + REMOTE_RATE_LIMIT_PAUSE_MS,
-                    REMOTE_RATE_LIMIT_PAUSE_MS,
-                );
-            }
-            Logger.warn('[TranslationService] Google Translate 429 on', host, `(${blockedCount}/${GOOGLE_TRANSLATE_HOSTS.length} blocked)`);
+            const until = Math.max(googlePausedUntil(), retryDeadline(e));
+            SharedCache.set(CacheKeys.translationRateLimit(), until, until - Date.now());
+            Logger.warn('[TranslationService] Google translation paused after HTTP 429', until);
         }
         throw e;
     } finally {
@@ -645,6 +652,9 @@ async function translateCustomSingle(
 ): Promise<string> {
     await acquireRemoteSlot(customRemotePool, options);
     try {
+        if ((customPausedUntil.get(config.endpoint) || 0) > Date.now()) {
+            throw new TranslationPausedError('Custom translation paused');
+        }
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
         const sourceInstruction = options?.sourceLanguageHint && options.sourceLanguageHint !== 'auto'
@@ -672,7 +682,7 @@ async function translateCustomSingle(
             {
                 attempts: 2,
                 backoffMs: 500,
-                shouldRetry: (error) => !(error instanceof HttpError) || error.retryable,
+                shouldRetry: (error) => !(error instanceof HttpError) || (error.status !== 429 && error.retryable),
             },
         );
         const payload = asRecord(res.response) ? res.response : JSON.parse(res.responseText || '{}');
@@ -682,6 +692,11 @@ async function translateCustomSingle(
             throw new Error('Custom translation API echoed the source text');
         }
         return translated;
+    } catch (error) {
+        if (error instanceof HttpError && error.status === 429) {
+            customPausedUntil.set(config.endpoint, Math.max(customPausedUntil.get(config.endpoint) || 0, retryDeadline(error)));
+        }
+        throw error;
     } finally {
         releaseRemoteSlot(customRemotePool);
     }
@@ -785,7 +800,8 @@ export const TranslationService = {
         try {
             return await promise;
         } catch (error) {
-            if (!(error instanceof TranslationCancelledError)) {
+            if (!(error instanceof TranslationCancelledError) && !(error instanceof TranslationPausedError)
+                && !(error instanceof HttpError && error.status === 429)) {
                 SharedCache.setMemory(
                     noopCacheKey(text, targetLang, provider.id, options?.sourceLanguageHint),
                     text,
@@ -1052,13 +1068,13 @@ export const TranslationService = {
 
     canPrefetch(count: number): boolean {
         if (count > PREFETCH_MAX_LINES) return false;
-        const rateLimitUntil = SharedCache.get<number>(CacheKeys.translationRateLimit()) || 0;
-        return Date.now() >= rateLimitUntil;
+        return !this.isRateLimited();
     },
 
     isRateLimited(): boolean {
-        const rateLimitUntil = SharedCache.get<number>(CacheKeys.translationRateLimit()) || 0;
-        return Date.now() < rateLimitUntil;
+        const custom = getCustomTranslationConfig();
+        const now = Date.now();
+        return now < googlePausedUntil() && (!custom || now < (customPausedUntil.get(custom.endpoint) || 0));
     },
 
     cancelPending(options?: { cancellableKey?: string }): number {

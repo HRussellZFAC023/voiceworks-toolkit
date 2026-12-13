@@ -1,5 +1,11 @@
 # Changelog
 
+## 179 — 2026-12-13
+
+- Google translation requests now share one pacing limit across hosts. A 429 pauses new and queued Google requests for the server's requested delay, or one minute if no usable delay is supplied. Reloading respects the pause.
+- Cached results and configured custom translation endpoints remain available during a Google pause. A throttled custom endpoint also gets a cooldown before the next attempt.
+- Translated cards and tags appear individually as results arrive. A slow or failed request no longer holds up the entire page.
+
 ## 178 — 2026-12-13
 
 - Chinese site preferences now select Chinese translations and preserve Chinese page text by default. Saved choices still take priority. The Chinese guide covers installation, bilingual subtitles, and troubleshooting.

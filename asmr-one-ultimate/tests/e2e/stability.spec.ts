@@ -100,22 +100,18 @@ test.describe('Navigation Stability', () => {
 });
 
 test.describe('Page Health', () => {
-  test('work page stays alive for 15 seconds', async ({ injectedPage, isScriptLoaded }) => {
+  test('work page stays alive for 15 seconds', async ({ injectedPage, isScriptLoaded, browserName }) => {
     await helpers.gotoWork(injectedPage, TEST_WORKS.STANDARD);
     expect(await isScriptLoaded()).toBe(true);
 
     console.log('Monitoring work page health...');
-    const { alive, errors, samples } = await helpers.monitorHealth(injectedPage, 15);
+    const { alive, errors, growth } = await helpers.monitorWorkMemory(injectedPage, 15, browserName);
 
     expect(alive).toBe(true);
     expect(errors.length).toBe(0);
 
-    // Check memory isn't growing excessively (< 50MB growth)
-    if (samples.length >= 2) {
-      const growth = samples[samples.length - 1].heap - samples[0].heap;
-      console.log(`Memory growth: ${growth.toFixed(1)}MB`);
-      expect(growth).toBeLessThan(50);
-    }
+    console.log(`Memory growth: ${growth.toFixed(1)}MB`);
+    expect(growth).toBeLessThan(50);
   });
 
   test('settings page stays alive for 10 seconds', async ({ injectedPage, isScriptLoaded }) => {

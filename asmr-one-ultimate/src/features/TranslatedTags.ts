@@ -474,11 +474,8 @@ export class TranslatedTags {
         const state = el.dataset.asmrtagState;
         const tracked = el.dataset.asmrtag;
 
-        // Don't skip pending items: batchTranslatePending() cancels the previous
-        // in-flight batch via cancelPending(). If we skip pending items here, they
-        // won't be re-queued in the new batch and stay stuck in 'pending' forever.
-        // This race is triggered by external DOM mutations (e.g. JPDB annotations)
-        // causing CentralObserver to re-run augmentTags() while a batch is in flight.
+        // A DOM refresh replaces the render generation. Rejoin pending requests
+        // so the new generation can apply them when they finish.
         if (state === 'pending' && tracked === currentText) return false;
 
         if (state === 'done' && tracked) {
@@ -860,10 +857,7 @@ export class TranslatedTags {
         return TranslationService.isTargetLanguage(text, targetLang);
     }
 
-    /**
-     * Batch-translate all pending items with a single translateBatch() call,
-     * then apply results back to their elements with the appropriate formatting.
-     */
+    /** Share repeated titles, but render each result without waiting for the whole page. */
     private batchTranslatePending(
         pending: PendingTranslationItem[],
         targetLang: string,
@@ -871,26 +865,21 @@ export class TranslatedTags {
         generation: number,
         sourceLanguageHint: ContentSourceHint,
     ): void {
-        const grouped = new Map<Exclude<ContentSourceHint, 'auto'>, PendingTranslationItem[]>();
+        const grouped = new Map<string, PendingTranslationItem[]>();
         for (const item of pending) {
             const hint = this.resolveContentSourceHint(item, sourceLanguageHint);
-            const items = grouped.get(hint) || [];
+            const key = hint + ':' + item.translateKey;
+            const items = grouped.get(key) || [];
             items.push(item);
-            grouped.set(hint, items);
+            grouped.set(key, items);
         }
 
-        TranslationService.cancelPending({ cancellableKey: queueKey });
-        for (const [hint, sourceItems] of grouped) {
-            const uniqueKeys: string[] = [];
-            const keySet = new Set<string>();
-            for (const item of sourceItems) {
-                if (!keySet.has(item.translateKey)) {
-                    keySet.add(item.translateKey);
-                    uniqueKeys.push(item.translateKey);
-                }
-            }
-
-            TranslationService.translateForDisplayBatch(uniqueKeys, targetLang, {
+        // Route/track changes cancel stale work. Re-scans of the same page
+        // share TranslationService's in-flight promise instead of cancelling it.
+        for (const sourceItems of grouped.values()) {
+            const first = sourceItems[0];
+            const hint = this.resolveContentSourceHint(first, sourceLanguageHint);
+            TranslationService.translateForDisplayBatch([first.translateKey], targetLang, {
                 priority: TAG_TRANSLATION_PRIORITY,
                 cancellable: true,
                 cancellableKey: queueKey,
@@ -899,13 +888,8 @@ export class TranslatedTags {
                 if (!this.isEnabled || generation !== this.translationGeneration || this.activeQueueKey !== queueKey) {
                     return;
                 }
-                const translationMap = new Map<string, DisplayTranslationResult>();
-                for (let i = 0; i < uniqueKeys.length; i++) {
-                    if (results[i]) translationMap.set(uniqueKeys[i], results[i]);
-                }
-
+                const display = results[0];
                 for (const item of sourceItems) {
-                    const display = translationMap.get(item.translateKey);
                     if (!display) {
                         this.finalizeTranslation(item.el, item.originalText, null, item.apply, item.scopeKey);
                         continue;

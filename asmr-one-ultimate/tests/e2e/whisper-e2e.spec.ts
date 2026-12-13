@@ -263,7 +263,7 @@ const test = base.extend<WhisperFixtures>({
             return route.continue();
         });
 
-        await context.route('https://translate.googleapis.com/**', async (route) => {
+        await context.route(/^https:\/\/translate\.(?:googleapis\.com|google\.com|google\.co\.jp)\//, async (route) => {
             const body = JSON.stringify([[['Mock translation', '', null, null, 1]], null, 'en']);
             await route.fulfill({ status: 200, contentType: 'application/json', body });
         });

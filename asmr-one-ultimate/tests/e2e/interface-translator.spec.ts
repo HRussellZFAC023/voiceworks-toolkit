@@ -21,6 +21,36 @@ async function mockGoogleTranslations(
 }
 
 test.describe('Interface Translation', () => {
+    test('Google cooldown survives a home page reload', async ({ injectedPage: page }) => {
+        await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+        const showCards = () => page.evaluate(() => {
+            for (let i = 0; i < 8; i++) {
+                const card = document.createElement('div');
+                card.className = 'work-card-intersection';
+                card.innerHTML = `<div class="q-card"><div class="ellipsis-2-lines">
+                    <a href="/work/RJ0999999${i}">限界集落で耳舐めと睡眠導入 第${i}話</a></div></div>`;
+                document.body.appendChild(card);
+            }
+        });
+        let requests = 0;
+        await page.route(/^https:\/\/translate\.(?:googleapis\.com|google\.com|google\.co\.jp)\//, async route => {
+            requests++;
+            await route.fulfill({ status: 429, headers: { 'Retry-After': '120' }, body: '' });
+        });
+        await helpers.gotoHome(page);
+        await showCards();
+        await expect.poll(() => requests, { timeout: 15000 }).toBeGreaterThan(0);
+        await expect.poll(() => page.evaluate(() => {
+            const entry = localStorage.getItem('GM_asmr-ult:trans:ratelimit');
+            return entry ? JSON.parse(JSON.parse(entry)).value - Date.now() : 0;
+        })).toBeGreaterThan(100_000);
+        const count = requests;
+        expect(count).toBeLessThanOrEqual(2);
+        await helpers.gotoHome(page);
+        await showCards();
+        await page.waitForTimeout(1200);
+        expect(requests).toBe(count);
+    });
 
     test('Chinese UI card translation exposes and expands the full text', async ({ injectedPage, isScriptLoaded }) => {
         await mockGoogleTranslations(injectedPage, '完整的卡片翻译文本，用于验证展开后不会被省略。');
@@ -40,10 +70,11 @@ test.describe('Interface Translation', () => {
                         <a href="/work/RJ09999999">限界集落で耳舐めと睡眠導入</a>
                     </div>
                 </div>`;
-            document.body.appendChild(card);
+            card.id = 'translation-test-card';
+            document.querySelector('.q-page')!.prepend(card);
         });
 
-        const translation = injectedPage.locator('.asmr-card-translation').first();
+        const translation = injectedPage.locator('#translation-test-card .asmr-card-translation');
         await expect(translation).toBeVisible({ timeout: 20000 });
         const text = translation.locator('.asmr-card-translation-text');
         await expect(text).not.toHaveText('');

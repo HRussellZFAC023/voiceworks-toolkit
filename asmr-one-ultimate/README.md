@@ -22,7 +22,10 @@ Turns any voicework into study material by transcribing bounded live audio direc
 
 **WebGPU compatibility:** the userscript probes WebGPU inside the transcription worker and reports a clear terminal error when a selected backend or model cannot run; it does not silently change either choice. Users can explicitly select WASM when CPU execution is desired. Firefox Stable enables WebGPU by default on Windows from Firefox 142 and Apple Silicon macOS from Firefox 147. Firefox on Linux or Intel macOS still depends on the browser channel and user configuration, so the runtime capability probe remains authoritative. The userscript cannot and does not change browser feature flags. See [Mozilla's current WebGPU rollout notes](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Experimental_features#webgpu_api).
 
-#### Neural Translation - Web Translation Pipeline
+#### Translation and rate limits
+
+If Google returns HTTP 429, the script pauses Google requests across hosts for the requested delay, defaulting to one minute. Reloading preserves that pause. Cached translations and a working custom endpoint remain available. Untranslated text may need to be revisited after the pause.
+
 Translations use a remote web pipeline (Google Translate endpoints) with host rotation, retry/backoff, rate-limit cooldowns, in-flight request deduplication, source-echo rejection, and shared caching. User-facing text targets the active English, Chinese, or Japanese UI language, including Japanese-to-Chinese translation. An optional OpenAI-compatible endpoint/model/API key can be configured; failures fall back to Google.
 
 #### Interface Translation

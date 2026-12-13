@@ -136,6 +136,7 @@ export class HttpError extends Error {
         public readonly status: number,
         message: string,
         public readonly responseText = '',
+        public readonly retryAfter?: string,
     ) {
         super(message);
         this.name = 'HttpError';
@@ -256,6 +257,7 @@ export function gmRequest(config: GmRequestConfig): Promise<GmResponse> {
                             res.status,
                             `HTTP ${res.status}: ${res.statusText || 'Error'}`,
                             res.responseText || '',
+                            res.status === 429 ? parseGmHeaders(res.responseHeaders)['retry-after'] : undefined,
                         ));
                     } else {
                         resolveOnce(res);
@@ -331,7 +333,7 @@ export function gmDownload(config: GmDownloadConfig): Promise<boolean> {
 export function parseGmHeaders(raw?: string): Record<string, string> {
     const headers: Record<string, string> = {};
     if (!raw) return headers;
-    for (const line of raw.split('\r\n')) {
+    for (const line of raw.split(/\r?\n/)) {
         const [key, ...values] = line.split(':');
         if (key && values.length) {
             headers[key.toLowerCase().trim()] = values.join(':').trim();
