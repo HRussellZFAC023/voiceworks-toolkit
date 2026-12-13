@@ -186,6 +186,8 @@ npm run test:e2e:debug  # 逐步调试
 
 测试在无头 Chromium 浏览器中运行，自动注入用户脚本，无需手动设置浏览器或安装 Tampermonkey。GM_* API 使用 localStorage 模拟。
 
+完整的浏览器测试需要安装 FFmpeg 和 ffprobe，并允许下载 Whisper 模型。Playwright 会在本机 5173 端口启动 Vite。测试会自动生成双声道 MP3 和 WAV 音频。Whisper 会在 CPU 上实际运行推理。有可用显卡时还会验证 WebGPU 推理，否则会检查是否正确拒绝不支持的设备。
+
 ## 架构
 
 **用户脚本注入** — 通过 `KikoeruBridge` 单例挂钩宿主站点的 Vue 2.6 + Quasar 框架，暴露应用的 Vuex 存储、Vue Router 和 Axios HTTP 客户端。功能模块作为独立模块挂载，注册到中央生命周期。

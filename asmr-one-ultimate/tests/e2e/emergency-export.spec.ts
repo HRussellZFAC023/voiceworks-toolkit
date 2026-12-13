@@ -10,11 +10,7 @@ const OWN_ID = '11111111-2222-4333-8444-555555555555';
 const PUBLIC_ID = '66666666-7777-4888-8999-aaaaaaaaaaaa';
 const FFPROBE_PATH = process.env.FFPROBE_PATH
     || (fs.existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe');
-const REAL_OPUS_E2E = process.env.E2E_OPUS_REAL_INPUT === '1';
-const REAL_OPUS_INPUT_PATH = (process.env.E2E_OPUS_INPUT || '').trim();
-const REAL_OPUS_OUTPUT_PATH = (process.env.E2E_OPUS_OUTPUT || '').trim();
-let hasFfprobe = true;
-try { execFileSync(FFPROBE_PATH, ['-version'], { stdio: 'ignore' }); } catch { hasFfprobe = false; }
+const FFMPEG_PATH = process.env.FFMPEG_PATH || 'ffmpeg';
 
 function tinyWav(): Buffer {
     const samples = 1600; const dataSize = samples * 2; const output = Buffer.alloc(44 + dataSize);
@@ -525,7 +521,6 @@ test.describe('Emergency export and Download Center', () => {
     });
 
     test('converts a real WAV to tagged Opus with preserved/generated artwork', async ({ injectedPage, isScriptLoaded }) => {
-        test.skip(!hasFfprobe, 'Native ffprobe is required to validate generated Opus');
         test.setTimeout(120_000);
         const playlistId = '44444444-1111-4222-8333-444444444444';
         await mockOwnPlaylist(injectedPage, { id: playlistId, name: 'Opus', works: [{ id: 444444, source_id: 'RJ444444', title: 'Opus work' }] });
@@ -552,27 +547,36 @@ test.describe('Emergency export and Download Center', () => {
         await injectedPage.getByTestId('start').click();
         await expect(injectedPage.getByTestId('download-progress')).toContainText(/downloaded|download complete|保存|下载/i, { timeout: 60_000 });
         const bytes = await injectedPage.evaluate(async () => { const root = await navigator.storage.getDirectory(); const audio = await (await root.getDirectoryHandle('Opus work')).getDirectoryHandle('Audio'); return [...new Uint8Array(await (await (await audio.getFileHandle('track.opus')).getFile()).arrayBuffer())]; });
-        const output = `/tmp/asmr-download-center-${Date.now()}.opus`; fs.writeFileSync(output, Buffer.from(bytes));
-        const probe = JSON.parse(execFileSync(FFPROBE_PATH, ['-v', 'error', '-of', 'json', '-show_format', '-show_streams', output], { encoding: 'utf8' }));
+        const probe = JSON.parse(execFileSync(FFPROBE_PATH, [
+            '-v', 'error', '-of', 'json', '-show_format', '-show_streams', 'pipe:0',
+        ], { encoding: 'utf8', input: Buffer.from(bytes) }));
         expect(probe.streams[0].codec_name).toBe('opus');
         const tags = { ...(probe.format.tags || {}), ...(probe.streams[0].tags || {}) };
         expect(tags.album).toBe('Opus work'); expect(tags.artist).toContain('Test VA');
         expect(probe.streams.some((stream: any) => stream.codec_type === 'video' && stream.disposition?.attached_pic === 1)).toBe(true);
     });
 
-    (REAL_OPUS_E2E ? test : test.skip)('opt-in converts a retained real ASMR input through browser FFmpeg', async ({ injectedPage, isScriptLoaded }) => {
-        test.skip(!hasFfprobe, 'Native ffprobe is required to validate generated Opus');
-        test.skip(!REAL_OPUS_INPUT_PATH || !REAL_OPUS_OUTPUT_PATH, 'E2E_OPUS_INPUT and E2E_OPUS_OUTPUT are required');
-        test.skip(!fs.existsSync(REAL_OPUS_INPUT_PATH), 'Configured real Opus input does not exist');
+    test('converts stereo MP3 to tagged Opus with artwork through browser FFmpeg', async ({ injectedPage, isScriptLoaded }, testInfo) => {
         test.setTimeout(300_000);
-
         const playlistId = '36393144-1111-4222-8333-444444444444';
         const workTitle = 'RJ363931 browser Opus proof';
-        const input = fs.readFileSync(REAL_OPUS_INPUT_PATH);
-        const coverPath = path.join(path.dirname(REAL_OPUS_INPUT_PATH), 'cover.jpg');
-        const cover = fs.readFileSync(coverPath);
+        const supplied = process.env.E2E_OPUS_INPUT?.trim();
+        const inputPath = supplied || testInfo.outputPath('stereo.mp3');
+        const outputPath = process.env.E2E_OPUS_OUTPUT?.trim() || testInfo.outputPath('converted.opus');
+        if (!supplied) {
+            // Two distinct channels exercise the stereo encoder on every runner.
+            execFileSync(FFMPEG_PATH, [
+                '-v', 'error', '-f', 'lavfi', '-i',
+                'aevalsrc=0.2*sin(2*PI*440*t)|0.2*sin(2*PI*660*t):s=44100:d=6',
+                '-b:a', '192k', inputPath,
+            ]);
+        }
+        const input = fs.readFileSync(inputPath);
+        const cover = supplied ? fs.readFileSync(path.join(path.dirname(inputPath), 'cover.jpg'))
+            : execFileSync(FFMPEG_PATH, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64',
+                '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']);
         const inputProbe = JSON.parse(execFileSync(FFPROBE_PATH, [
-            '-v', 'error', '-of', 'json', '-show_format', '-show_streams', REAL_OPUS_INPUT_PATH,
+            '-v', 'error', '-of', 'json', '-show_format', '-show_streams', inputPath,
         ], { encoding: 'utf8' }));
 
         await mockOwnPlaylist(injectedPage, {
@@ -664,10 +668,10 @@ test.describe('Emergency export and Download Center', () => {
             return { base64: btoa(binary), sourceRetained };
         }, { folder: workTitle });
         const output = Buffer.from(browserOutput.base64, 'base64');
-        fs.writeFileSync(REAL_OPUS_OUTPUT_PATH, output);
+        fs.writeFileSync(outputPath, output);
 
         const outputProbe = JSON.parse(execFileSync(FFPROBE_PATH, [
-            '-v', 'error', '-of', 'json', '-show_format', '-show_streams', REAL_OPUS_OUTPUT_PATH,
+            '-v', 'error', '-of', 'json', '-show_format', '-show_streams', outputPath,
         ], { encoding: 'utf8' }));
         const tags = { ...(outputProbe.format.tags || {}), ...(outputProbe.streams[0]?.tags || {}) };
         const inputDuration = Number(inputProbe.format.duration);
@@ -683,11 +687,11 @@ test.describe('Emergency export and Download Center', () => {
         expect(tags.album).toBe(workTitle);
         expect(String(tags.artist)).toContain('Proof VA');
         expect(artworkPresent).toBe(true);
-        expect(output.length).toBeLessThan(input.length);
+        if (!supplied) expect(output.length).toBeLessThan(input.length);
         expect(output.length).toBeLessThan(10 * 1024 * 1024);
         console.log('[real-opus-proof]', JSON.stringify({
-            input: REAL_OPUS_INPUT_PATH,
-            output: REAL_OPUS_OUTPUT_PATH,
+            input: inputPath,
+            output: outputPath,
             inputBytes: input.length,
             outputBytes: output.length,
             inputDuration,

@@ -57,9 +57,11 @@ const NOOP_CACHE_TTL_MS = 60_000;
 const TRANSLATION_CACHE_SCHEMA_VERSION = 'v5';
 const PREFETCH_MAX_LINES = 1000;
 
-const REMOTE_CONCURRENCY = 2;
+const REMOTE_CONCURRENCY = 8;
 const CUSTOM_REMOTE_CONCURRENCY = 2;
-const REMOTE_MIN_INTERVAL_MS = 250;
+// Spread the previous three 60 ms host schedules evenly instead of bursting.
+const REMOTE_MIN_INTERVAL_MS = 20;
+const REMOTE_RECOVERY_INTERVAL_MS = 250;
 const REMOTE_RATE_LIMIT_PAUSE_MS = 60_000;
 
 const GOOGLE_TRANSLATE_HOSTS = [
@@ -496,9 +498,12 @@ class TranslationCancelledError extends Error {
     }
 }
 
-const googleRemotePool: RemotePool = { active: 0, limit: REMOTE_CONCURRENCY, waiters: [] };
+// Probe with one request before opening concurrent slots. If already limited,
+// the first response stops the rest of a page before any more requests leave.
+const googleRemotePool: RemotePool = { active: 0, limit: 1, waiters: [] };
 const customRemotePool: RemotePool = { active: 0, limit: CUSTOM_REMOTE_CONCURRENCY, waiters: [] };
 let nextGoogleRequestAt = 0;
+let googleIntervalMs = REMOTE_MIN_INTERVAL_MS;
 const customPausedUntil = new Map<string, number>();
 
 class TranslationPausedError extends Error {}
@@ -519,9 +524,13 @@ function googlePausedUntil(): number {
 async function paceGoogleRequest(): Promise<void> {
     while (true) {
         const now = Date.now();
-        if (googlePausedUntil() > now) throw new TranslationPausedError('Google translation paused');
+        const until = googlePausedUntil();
+        if (until > now) {
+            googleIntervalMs = REMOTE_RECOVERY_INTERVAL_MS;
+            throw new TranslationPausedError('Google translation paused');
+        }
         if (now >= nextGoogleRequestAt) {
-            nextGoogleRequestAt = now + REMOTE_MIN_INTERVAL_MS;
+            nextGoogleRequestAt = now + googleIntervalMs;
             return;
         }
         await new Promise(resolve => setTimeout(resolve, nextGoogleRequestAt - now));
@@ -534,10 +543,12 @@ let remoteWaiterSequence = 0;
 function resetRemoteStateForTests(): void {
     translateHostIndex = 0;
     googleRemotePool.active = 0;
+    googleRemotePool.limit = 1;
     googleRemotePool.waiters = [];
     customRemotePool.active = 0;
     customRemotePool.waiters = [];
     nextGoogleRequestAt = 0;
+    googleIntervalMs = REMOTE_MIN_INTERVAL_MS;
     customPausedUntil.clear();
     translateInFlight.clear();
     remoteWaiterSequence = 0;
@@ -566,8 +577,7 @@ function acquireRemoteSlot(pool: RemotePool, options?: TranslationTaskOptions): 
 
 function releaseRemoteSlot(pool: RemotePool): void {
     pool.active = Math.max(0, pool.active - 1);
-    const next = pool.waiters.shift();
-    if (next) next.resolve();
+    while (pool.active < pool.limit && pool.waiters.length) pool.waiters.shift()!.resolve();
 }
 
 function cancelRemoteWaiters(pool: RemotePool, cancellableKey?: string): number {
@@ -601,10 +611,17 @@ async function translateGoogleSingle(text: string, targetLang: string, options?:
         );
 
         const parsed = JSON.parse(res.responseText);
+        // Ignore late successes from requests already in flight when throttled.
+        if (googlePausedUntil() <= Date.now()) {
+            googleRemotePool.limit = REMOTE_CONCURRENCY;
+            googleIntervalMs = Math.max(REMOTE_MIN_INTERVAL_MS, Math.ceil(googleIntervalMs / 2));
+        }
         return parsed?.[0]?.map((x: unknown[]) => x?.[0] || '').join('') || text;
     } catch (e) {
         if (e instanceof HttpError && e.status === 429) {
             const until = Math.max(googlePausedUntil(), retryDeadline(e));
+            googleRemotePool.limit = 1;
+            googleIntervalMs = REMOTE_RECOVERY_INTERVAL_MS;
             SharedCache.set(CacheKeys.translationRateLimit(), until, until - Date.now());
             Logger.warn('[TranslationService] Google translation paused after HTTP 429', until);
         }

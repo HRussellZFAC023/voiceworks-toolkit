@@ -454,6 +454,14 @@ describe('TranslationService CN->JP preference', () => {
             expect(TranslationService.isRateLimited()).toBe(false);
             await expect(TranslationService.translate(texts[0], 'en')).resolves.toBe('translated:en');
             expect(mocks.gmRequestMock).toHaveBeenCalledTimes(2);
+            // Successful responses gradually restore full speed after the pause.
+            const recovery = TranslationService.translateBatch(texts.slice(1), 'en');
+            await vi.advanceTimersByTimeAsync(249);
+            expect(mocks.gmRequestMock).toHaveBeenCalledTimes(2);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(mocks.gmRequestMock).toHaveBeenCalledTimes(3);
+            await vi.advanceTimersByTimeAsync(125);
+            expect(await recovery).toEqual(['translated:en', 'translated:en']);
         } finally {
             vi.useRealTimers();
         }
@@ -485,6 +493,31 @@ describe('TranslationService CN->JP preference', () => {
         expect(custom).toHaveLength(1);
     });
 
+    it('opens eight slots only after the first successful response', async () => {
+        vi.useFakeTimers();
+        const releases: (() => void)[] = [];
+        mocks.gmRequestMock.mockImplementation(async () => {
+            await new Promise<void>(resolve => releases.push(resolve));
+            return { responseText: JSON.stringify([[['Translated text', '', '']]]), response: undefined };
+        });
+        try {
+            const pending = Promise.all(Array.from({ length: 10 }, (_, i) =>
+                TranslationService.translate('おやすみなさい 第' + i + '話', 'en')));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(releases).toHaveLength(1);
+            releases.shift()!();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(releases).toHaveLength(8);
+            releases.splice(0).forEach(release => release());
+            await vi.advanceTimersByTimeAsync(20);
+            expect(releases).toHaveLength(1);
+            releases.shift()!();
+            await pending;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('paces concurrent requests across all Google hosts', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_000_000);
@@ -505,10 +538,11 @@ describe('TranslationService CN->JP preference', () => {
                 TranslationService.translate('三番目の文章', 'en'),
                 TranslationService.translate('四番目の文章', 'en'),
             ]);
-            await vi.advanceTimersByTimeAsync(750);
+            await vi.advanceTimersByTimeAsync(60);
             await translations;
 
-            expect(calls.map(call => call.at)).toEqual([1000000, 1000250, 1000500, 1000750]);
+            expect(calls.map(call => call.at)).toEqual([1000000, 1000020, 1000040, 1000060]);
+            expect(calls[0].host).toBe(calls[3].host);
         } finally {
             vi.useRealTimers();
         }

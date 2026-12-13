@@ -820,6 +820,9 @@ function applyOffset(chunks, offset) {
 }
 
 async function transcribe(msg) {
+    // Whisper can invent speech even on digital silence. Never gate quiet
+    // audio by volume, and suppress both streaming and final hallucinations.
+    const silent = msg.inputRms === 0 && msg.audio.every(sample => sample === 0);
     let lastHeartbeatAt = 0;
     const emitHeartbeat = (phase, partialText = '') => {
         const now = Date.now();
@@ -829,7 +832,7 @@ async function transcribe(msg) {
         self.postMessage({
             status: 'heartbeat',
             chunkId: msg.chunkId,
-            data: { phase, partialText },
+            data: { phase, partialText: silent ? '' : partialText },
         });
     };
     const pipe = await ensurePipeline(msg, (data) => {
@@ -1015,11 +1018,11 @@ async function transcribe(msg) {
     }
 
     // Apply time offset to raw chunks and send to host for processing
-    const rawChunks = applyOffset(result.chunks || [], timeOffset);
+    const rawChunks = silent ? [] : applyOffset(result.chunks || [], timeOffset);
     console.log('[Whisper Worker] Chunk result: ' + rawChunks.length + ' chunks, return_timestamps=' + pipeOpts.return_timestamps);
 
     return {
-        text: (result.text || '').trim(),
+        text: silent ? '' : (result.text || '').trim(),
         rawChunks,
         inputRms: msg.inputRms,
         wordTimestamps: pipeOpts.return_timestamps === 'word',

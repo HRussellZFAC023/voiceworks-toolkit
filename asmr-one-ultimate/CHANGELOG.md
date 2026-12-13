@@ -1,5 +1,11 @@
 # Changelog
 
+## 180 — 2026-12-13
+
+- Google translation starts with a single request, then allows eight in flight with staggered starts. A 429 still pauses the queue across Google hosts. After the pause, successful translations gradually restore full speed.
+- Whisper no longer displays invented captions when an entire audio window is digitally silent. Very quiet nonzero samples still reach the model.
+- The release suite now runs both audio export checks and the Whisper pipeline and runtime checks. On machines without a hardware WebGPU adapter it verifies that the worker rejects unsupported adapters.
+
 ## 179 — 2026-12-13
 
 - Google translation requests now share one pacing limit across hosts. A 429 pauses new and queued Google requests for the server's requested delay, or one minute if no usable delay is supplied. Reloading respects the pause.

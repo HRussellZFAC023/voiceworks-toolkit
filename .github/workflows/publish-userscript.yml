@@ -52,10 +52,14 @@ jobs:
         working-directory: asmr-one-ultimate
         run: npx playwright install --with-deps chromium
 
+      - name: Install audio test tools
+        run: sudo apt-get install -y ffmpeg
+
       - name: Run browser integration tests
         working-directory: asmr-one-ultimate
         env:
           E2E_PROXY: 1
+          PW_WORKERS: 2
         run: npm run test:e2e
 
       - name: Re-verify storefront artifact after browser tests

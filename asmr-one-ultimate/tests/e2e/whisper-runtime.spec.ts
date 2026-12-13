@@ -132,7 +132,6 @@ test.describe('Whisper worker real runtime', () => {
     test.setTimeout(RUNTIME_TIMEOUT_MS);
 
     test('loads the bounded WASM model and completes one quiet-audio inference', async ({ page }) => {
-        test.skip(!process.env.WHISPER_E2E, 'Downloads and runs the real Whisper WASM model');
         const result = await runWhisperRuntime(page, 'wasm');
 
         console.log(`[runtime] result ${JSON.stringify(result)}`);
@@ -143,13 +142,29 @@ test.describe('Whisper worker real runtime', () => {
         expect(result.events.some(event => event.status === 'complete')).toBe(true);
     });
 
-    test('loads the real WebGPU model and completes one quiet-audio inference', async ({ page }) => {
-        test.skip(
-            !process.env.WHISPER_WEBGPU_E2E,
-            'Requires a browser/OS with a real WebGPU adapter and downloads the model',
-        );
-        const result = await runWhisperRuntime(page, 'webgpu');
-
+    test('runs WebGPU inference on hardware and rejects unavailable or software adapters', async ({ page }) => {
+        let result: RuntimeResult;
+        try {
+            result = await runWhisperRuntime(page, 'webgpu');
+        } catch (error) {
+            // Check the actual browser independently before accepting a rejection.
+            const hardware = await page.evaluate(async () => {
+                const gpu = (navigator as any).gpu;
+                if (!gpu) return false;
+                for (const options of [{ powerPreference: 'high-performance' }, {}]) {
+                    const adapter = await gpu.requestAdapter(options);
+                    if (!adapter) continue;
+                    const info = adapter.info || {};
+                    const vendor = [info.vendor, info.description, info.architecture].join(' ');
+                    if (!adapter.isFallbackAdapter && !/swiftshader|llvmpipe|software|softpipe/i.test(vendor)) return true;
+                }
+                return false;
+            });
+            if (hardware || process.env.WHISPER_WEBGPU_E2E) throw error;
+            expect(String(error)).toMatch(/Requested WebGPU backend is unavailable: (navigator.gpu is unavailable|software\/fallback WebGPU adapter rejected|requestAdapter returned no usable adapter)/);
+            console.log('[runtime:webgpu] Verified hardware-only selection on a runner without hardware WebGPU');
+            return;
+        }
         console.log(`[runtime:webgpu] result ${JSON.stringify(result)}`);
         expect(result.backend).toBe('webgpu');
         expect(result.model).toBe('onnx-community/whisper-tiny');

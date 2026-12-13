@@ -180,7 +180,7 @@ Full English, Chinese, and Japanese UI localization. All user-facing strings use
 ## Testing
 
 ```bash
-npm test                # Vitest unit tests (1,912 tests across 173 files)
+npm test                # Vitest unit tests
 npm run test:e2e        # Playwright E2E (headless Chromium)
 npm run test:e2e:headed # E2E with visible browser
 npm run test:e2e:ui     # Playwright UI mode
@@ -196,7 +196,9 @@ npm run build
 E2E_PROXY=1 npm run test:e2e
 ```
 
-Set `E2E_PROXY_URL` for a private worker. Restricted runners that cannot bind a Vite port can add `E2E_SKIP_WEBSERVER=1`; the fixtures still inject the built userscript directly. The current unit baseline is 173 files / 1,912 tests.
+Set `E2E_PROXY_URL` for a private worker. The full browser suite needs FFmpeg and ffprobe on PATH, network access for Whisper models and a Vite server on port 5173. Playwright starts Vite automatically. Use `E2E_SKIP_WEBSERVER=1` only when the server is already running or when testing features that use the built script alone.
+
+The audio tests generate stereo MP3 and WAV inputs. To test your own MP3, set `E2E_OPUS_INPUT` to its path and place `cover.jpg` beside it. The Whisper tests exercise CPU inference and check hardware WebGPU when available. Set `WHISPER_WEBGPU_E2E=1` to require hardware inference.
 
 ## Architecture
 
